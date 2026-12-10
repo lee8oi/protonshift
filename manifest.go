@@ -28,14 +28,28 @@ type manifestEntry struct {
 // starts cold (full inspection), never silently mis-skips.
 type pushManifest map[string]map[string]manifestEntry
 
-// manifestPath returns ~/.protonshift/manifest.json
+// manifestPath returns the manifest file path: --manifest flag if
+// set, else the PROTONSHIFT_MANIFEST environment variable, else the
+// default ~/.protonshift/manifest.json. The override exists so
+// testing can use a throwaway manifest and never read or clobber a
+// real one.
 func manifestPath() (string, error) {
+	if manifestOverride != "" {
+		return manifestOverride, nil
+	}
+	if env := os.Getenv("PROTONSHIFT_MANIFEST"); env != "" {
+		return env, nil
+	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", fmt.Errorf("cannot determine home directory: %w", err)
 	}
 	return filepath.Join(home, ".protonshift", "manifest.json"), nil
 }
+
+// manifestOverride holds the --manifest flag value. It is set once
+// in run() before any manifest I/O and read via manifestPath().
+var manifestOverride string
 
 // loadPushManifest reads the manifest from disk. Returns an empty
 // manifest if the file is absent or unparsable (with a warning for

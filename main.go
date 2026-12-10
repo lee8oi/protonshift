@@ -17,6 +17,7 @@ var stringFlags = map[string]bool{
 	"--profile":       true,
 	"--config":        true,
 	"--exclude":       true,
+	"--manifest":      true,
 }
 
 // flagMusl holds the --musl flag for the update subcommand
@@ -74,6 +75,9 @@ Flags:
   --config <path>        Path to config file (default: searched)
   --exclude <patterns>   Comma-separated glob patterns to skip
                          (e.g. "*.tmp,thumbnails/,*.cache")
+  --manifest <path>      Path to push manifest
+                         (default: $PROTONSHIFT_MANIFEST or
+                          ~/.protonshift/manifest.json)
   --verbose              Show raw proton-drive CLI output
   --deep                 Hash all files even if manifest matches
                          (paranoid full verification)
@@ -145,7 +149,7 @@ func run(subcommand string, args []string) error {
 		Subcommand: subcommand,
 	}
 
-	var dirConflict, fileConflict, browserPath, protonExe, profile, configPath, exclude string
+	var dirConflict, fileConflict, browserPath, protonExe, profile, configPath, exclude, manifestPathArg string
 	var verbose, deep bool
 
 	fs.StringVar(&dirConflict, "dir-conflict", "", "Directory conflict strategy")
@@ -155,6 +159,7 @@ func run(subcommand string, args []string) error {
 	fs.StringVar(&profile, "profile", "", "Named profile from config file")
 	fs.StringVar(&configPath, "config", "", "Path to config file")
 	fs.StringVar(&exclude, "exclude", "", "Comma-separated glob patterns to exclude")
+	fs.StringVar(&manifestPathArg, "manifest", "", "Path to push manifest (default: $PROTONSHIFT_MANIFEST or ~/.protonshift/manifest.json)")
 	fs.BoolVar(&verbose, "verbose", false, "Show raw proton-drive output")
 	fs.BoolVar(&deep, "deep", false, "Hash all files even if manifest matches (paranoid)")
 
@@ -165,6 +170,11 @@ func run(subcommand string, args []string) error {
 	if err := fs.Parse(flagArgs); err != nil {
 		return err
 	}
+
+	// Resolve the manifest path once, before any manifest I/O:
+	// --manifest flag > PROTONSHIFT_MANIFEST env var > default
+	// (~/.protonshift/manifest.json).
+	manifestOverride = manifestPathArg
 
 	// Map parsed flags into RuntimeConfig and track which were explicit
 	rt.DirConflict = dirConflict
