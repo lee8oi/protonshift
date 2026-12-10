@@ -147,6 +147,15 @@ ProtonShift passes conflict strategies directly to the proton-drive CLI. Files w
 | `skip`     | Skip conflicting folders                               |
 | `rename`   | Add a unique suffix to the name                       |
 
+These strategies apply to `push` (upload). For `pull` (download), the valid values differ — proton-drive's download command supports:
+
+| Flag            | Values                                        |
+|-----------------|-----------------------------------------------|
+| `--file-conflict` | `skip`, `remove`, `rename`                    |
+| `--dir-conflict`  | `merge`, `remove`, `rename`, `skip`           |
+
+`remove` deletes the local copy and replaces it with the remote one; `replace`/`create-new-revision` are upload-only and have no effect on pulls.
+
 ## Configuration
 
 ProtonShift looks for a JSON config file in the following locations (first match wins):
