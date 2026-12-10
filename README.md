@@ -29,7 +29,7 @@ Built with Go standard library only — no external dependencies.
 ### Prerequisites
 
 - Go 1.21 or later
-- The `proton-drive` CLI binary (download from proton.me/drive/download)
+- The `proton-drive` CLI binary — install it automatically with `protonshift update`, or download it manually from proton.me/drive/download
 
 ### Build from source
 
@@ -43,7 +43,21 @@ On Windows:
 
 ### Make proton-drive available
 
-ProtonShift defaults to calling `proton-drive` from your PATH. If your binary is elsewhere, specify it via config (see below) or the `--binary` flag.
+    protonshift update
+
+This downloads the latest Proton Drive CLI from Proton's official release page into `~/.protonshift/bin/proton-drive` (`.exe` on Windows), verifying the published SHA-512 checksum before installing. ProtonShift finds binaries in this order:
+
+1. `--binary` flag or `binary` config setting (used as-is)
+2. The managed copy in `~/.protonshift/bin`
+3. Your PATH
+
+If `proton-drive` is missing when you run `push`/`pull`/`list`, ProtonShift offers to download it for you (answer the prompt, or run `protonshift update` separately).
+
+Other options:
+
+    protonshift update --musl    # musl build (Alpine, some containers)
+
+On Linux x64 without AVX2 support, use the musl build if the default one crashes at startup.
 
 ## Usage
 

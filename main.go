@@ -19,6 +19,10 @@ var stringFlags = map[string]bool{
 	"--exclude":       true,
 }
 
+// flagMusl holds the --musl flag for the update subcommand
+// (selects the musl Linux build).
+var flagMusl bool
+
 // separateArgs splits a mixed argument list into flag arguments
 // and positional arguments, allowing flags to appear anywhere in
 // the command line (before or after positional args).
@@ -55,6 +59,8 @@ Subcommands:
   push   Upload files from a local source to Proton Drive
   pull   Download files from Proton Drive to a local destination
   list   List files and folders on Proton Drive
+  update Download the latest Proton Drive CLI (proton-drive)
+         into ~/.protonshift/bin, with checksum verification
 
 Flags:
   --browser <path>       Browser executable to open auth URL
@@ -69,6 +75,7 @@ Flags:
   --exclude <patterns>   Comma-separated glob patterns to skip
                          (e.g. "*.tmp,thumbnails/,*.cache")
   --verbose              Show raw proton-drive CLI output
+  --musl                 (update only) Download the musl Linux build
 
 Examples:
   protonshift push D:\DCIM /my-files
@@ -95,6 +102,17 @@ func main() {
 	switch subcommand {
 	case "push", "pull", "list":
 		if err := run(subcommand, rest); err != nil {
+			fmt.Fprintf(os.Stderr, "error: %v\n", err)
+			os.Exit(1)
+		}
+	case "update":
+		fs := flag.NewFlagSet("update", flag.ExitOnError)
+		fs.BoolVar(&flagMusl, "musl", false, "Download the musl Linux build")
+		flagArgs, _ := separateArgs(rest)
+		if err := fs.Parse(flagArgs); err != nil {
+			os.Exit(1)
+		}
+		if _, err := doUpdate(false); err != nil {
 			fmt.Fprintf(os.Stderr, "error: %v\n", err)
 			os.Exit(1)
 		}
@@ -225,7 +243,11 @@ func run(subcommand string, args []string) error {
 		)
 	}
 
-	// Ensure auth is valid
+	// Ensure the proton-drive binary is available (offer to download
+	// it if missing), then ensure auth is valid.
+	if err := ensureBinary(config); err != nil {
+		return err
+	}
 	if err := ensureAuth(config); err != nil {
 		return fmt.Errorf("authentication failed: %w", err)
 	}
