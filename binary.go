@@ -38,6 +38,16 @@ func stdinIsTerminal() bool {
 	return st.Mode()&os.ModeCharDevice != 0
 }
 
+// stdoutIsTerminal reports whether stdout is an interactive terminal.
+// Used to decide whether \r-style inline progress rewriting is safe.
+func stdoutIsTerminal() bool {
+	st, err := os.Stdout.Stat()
+	if err != nil {
+		return false
+	}
+	return st.Mode()&os.ModeCharDevice != 0
+}
+
 // askYesNo prints a yes/no question and reads the answer from stdin.
 // Only "y" and "yes" (any case) count as yes.
 func askYesNo(question string) bool {

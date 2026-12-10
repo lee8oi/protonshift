@@ -181,17 +181,23 @@ func pushDirectory(cfg *RuntimeConfig) error {
 	}
 
 	// Persist manifest entries for confirmed files.
-	recorded := 0
+	recorded, added := 0, 0
 	if len(uploaded) > 0 {
 		m, err := loadPushManifest()
 		if err == nil {
 			for _, idx := range uploaded {
 				cf := work.Changed[idx]
+				if _, existed := m[work.Root][cf.Rel]; !existed {
+					added++
+				}
 				m.recordSuccess(work.Root, cf.Rel, cf.Size, cf.SHA)
 				recorded++
 			}
 			if err := savePushManifest(m); err != nil {
 				fmt.Fprintf(os.Stderr, "Warning: could not save manifest: %v\n", err)
+			} else {
+				fmt.Printf("Manifest updated: %d entries (%d new, %d changed)\n",
+					recorded, added, recorded-added)
 			}
 		}
 	}
