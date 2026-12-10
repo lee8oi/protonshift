@@ -64,6 +64,9 @@ On Linux x64 without AVX2 support, use the musl build if the default one crashes
     protonshift push <local> <remote> [flags]
     protonshift pull <remote> <local> [flags]
     protonshift list <path> [flags]
+    protonshift update [--musl]
+
+Check your version with `protonshift --version`.
 
 Flags can appear anywhere in the command line — before, after, or interspersed with positional arguments.
 
