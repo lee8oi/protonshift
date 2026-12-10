@@ -22,7 +22,7 @@ Built with Go standard library only — no external dependencies.
 - Dual conflict strategy support — separate directory and file conflict handling passed through to the CLI
 - JSON config profiles — save recurring transfer configurations for repeated use
 - Top-level config defaults — share binary path, conflict strategies, and browser across all profiles
-- Cross-platform — builds for Windows, macOS, and Linux
+- Cross-platform — works on Linux and Windows (both tested); macOS should build but is untested
 
 ## Installation
 
@@ -317,6 +317,11 @@ Within each directory, if the file count exceeds the batch size (default: 250), 
 3. Pass individual file paths to each `proton-drive filesystem upload` command
 4. Each batch runs as a fresh process, releasing all file handles before the next batch starts
 5. Failed batches are logged; processing continues to the next batch
+
+**Note on exit codes:** if some batches fail, `protonshift push` still exits 0.
+The end-of-run summary prints the failed count, and failed batches are not
+recorded in the manifest, so they are retried on the next push — but if you
+are scripting against the exit code alone, check the summary counts instead.
 
 Example output for a 2,382-file directory:
 
