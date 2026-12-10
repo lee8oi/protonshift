@@ -126,6 +126,9 @@ Overwrite existing files on Proton Drive:
     --config <path>         Path to config file (default: searched)
     --exclude <patterns>    Comma-separated glob patterns to skip
                             (e.g. "*.tmp,thumbnails/,*.cache")
+    --manifest <path>       Path to push manifest
+                            (default: $PROTONSHIFT_MANIFEST or
+                             ~/.protonshift/manifest.json)
     --verbose               Show raw proton-drive CLI output
     --deep                 Hash all files even if manifest matches
                             (paranoid full verification)
@@ -135,6 +138,8 @@ Overwrite existing files on Proton Drive:
 Push remembers what it has uploaded in `~/.protonshift/manifest.json` (keyed by source folder, per file: path, size, modification time, SHA-256). On re-push, files whose size and mtime match the manifest are skipped without being opened or sent to Proton Drive at all — large folders re-push in seconds. Only new or modified files are uploaded. Because timestamps can lie (files copied without preserving mtime, tools that rewrite metadata), you can force full verification of every file with `--deep`, which re-hashes everything and compares against the manifest before uploading only true changes. Deleting the manifest resets the baseline (next push is a full scan).
 
 Things worth knowing:
+
+- The manifest location can be overridden with the `--manifest <path>` flag or the `PROTONSHIFT_MANIFEST` environment variable — useful for keeping a real manifest and a test manifest separate, so test runs never read or overwrite your actual manifest.
 
 - The manifest is keyed by the local source folder. Renaming or moving the source folder results in one full re-inspection on the next push, after which the new path is tracked normally. This never causes missed uploads — only a slower first push.
 - The manifest tracks local files, not remote state. If you delete a file from Proton Drive (e.g. via the web app) and its identical local twin still matches the manifest, push will skip it — `--deep` cannot help here, since a hash match also means "already pushed." Modify the file locally (touching it suffices if content changes follow) or delete `manifest.json` to reset.
