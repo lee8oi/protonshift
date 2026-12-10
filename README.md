@@ -134,6 +134,13 @@ Overwrite existing files on Proton Drive:
 
 Push remembers what it has uploaded in `~/.protonshift/manifest.json` (keyed by source folder, per file: path, size, modification time, SHA-256). On re-push, files whose size and mtime match the manifest are skipped without being opened or sent to Proton Drive at all — large folders re-push in seconds. Only new or modified files are uploaded. Because timestamps can lie (files copied without preserving mtime, tools that rewrite metadata), you can force full verification of every file with `--deep`, which re-hashes everything and compares against the manifest before uploading only true changes. Deleting the manifest resets the baseline (next push is a full scan).
 
+Things worth knowing:
+
+- The manifest is keyed by the local source folder. Renaming or moving the source folder results in one full re-inspection on the next push, after which the new path is tracked normally. This never causes missed uploads — only a slower first push.
+- The manifest tracks local files, not remote state. If you delete a file from Proton Drive (e.g. via the web app) and its identical local twin still matches the manifest, push will skip it — `--deep` cannot help here, since a hash match also means "already pushed." Modify the file locally (touching it suffices if content changes follow) or delete `manifest.json` to reset.
+- Only successful batches are recorded. Files in a failed batch are retried on the next push automatically.
+- The first push into a folder that already exists on the remote is slower than later pushes (every directory is inspected remotely, even though identical files transfer no data) — but it seeds the manifest so subsequent pushes hit the fast path.
+
 ### Conflict strategies
 
 ProtonShift passes conflict strategies directly to the proton-drive CLI. Files with identical content are always skipped regardless of strategy.
@@ -339,6 +346,11 @@ If EMFILE errors persist on your system, decrease this value. Typical safe range
     ├── auth.go                  # Session check, auth URL interception, browser launch
     ├── upload.go                # Push/pull/list operations, sequential + batched processing
     ├── exclude.go               # File exclusion patterns, .psignore loading, glob matching
+    ├── manifest.go              # Push manifest tracking, incremental re-push logic
+    ├── binary.go                # proton-drive binary discovery, missing-binary prompt
+    ├── update.go                # CLI download, checksum verification, install
+    ├── helpers.go               # Shared exec/output utilities
+    ├── version.go               # Version constant (--version)
     ├── go.mod                   # Module definition
     └── protonshift.json.example # Example config file
 
