@@ -343,6 +343,12 @@ If EMFILE errors persist on your system, decrease this value. Typical safe range
 - 100 — conservative, suitable for systems with lower handle limits
 - 50 — very conservative, use if 100 still triggers EMFILE
 
+## Development
+
+Tests use only the Go standard library and never touch Proton Drive or the real manifest (`~/.protonshift/manifest.json`); each test runs against a temporary manifest via the same override mechanism as `--manifest`:
+
+    go test ./...
+
 ## Project structure
 
     protonshift/
@@ -357,7 +363,8 @@ If EMFILE errors persist on your system, decrease this value. Typical safe range
     ├── helpers.go               # Shared exec/output utilities
     ├── version.go               # Version constant (--version)
     ├── go.mod                   # Module definition
-    └── protonshift.json.example # Example config file
+    ├── protonshift.json.example # Example config file
+    ├── *_test.go                # Unit tests (stdlib-only, no Drive access)
 
 ## Acknowledgment
 
