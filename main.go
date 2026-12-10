@@ -76,6 +76,7 @@ Flags:
                          (e.g. "*.tmp,thumbnails/,*.cache")
   --verbose              Show raw proton-drive CLI output
   --musl                 (update only) Download the musl Linux build
+  --version              Print the ProtonShift version and exit
 
 Examples:
   protonshift push D:\DCIM /my-files
@@ -94,6 +95,14 @@ func main() {
 	if len(args) < 1 {
 		usage()
 		os.Exit(1)
+	}
+
+	// Standalone --version flag, valid before any subcommand
+	for _, a := range args {
+		if a == "--version" {
+			fmt.Printf("protonshift %s\n", version)
+			return
+		}
 	}
 
 	subcommand := args[0]
