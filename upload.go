@@ -95,10 +95,10 @@ func pushDirectory(cfg *RuntimeConfig) error {
 	// Group changed files by their directory so each directory's
 	// files go to that directory's remote counterpart.
 	type dirGroup struct {
-		rel  string // "" for root, else slash-separated relative dir
-		abs  string
-		file int    // index into work.Changed
-		depth int   // number of path segments, for parent-first ordering
+		rel   string // "" for root, else slash-separated relative dir
+		abs   string
+		file  int // index into work.Changed
+		depth int // number of path segments, for parent-first ordering
 	}
 	groupsMap := map[string][]int{} // rel dir -> changed indexes
 	for i, cf := range work.Changed {
@@ -130,7 +130,12 @@ func pushDirectory(cfg *RuntimeConfig) error {
 		}
 
 		fmt.Printf("\nUploading directory: %s (%d files)\n",
-			func() string { if relDir == "" { return "." }; return relDir }(),
+			func() string {
+				if relDir == "" {
+					return "."
+				}
+				return relDir
+			}(),
 			len(indexes))
 
 		if relDir != "" {
@@ -190,7 +195,7 @@ func pushDirectory(cfg *RuntimeConfig) error {
 				if _, existed := m[work.Root][cf.Rel]; !existed {
 					added++
 				}
-				m.recordSuccess(work.Root, cf.Rel, cf.Size, cf.SHA)
+				m.recordSuccess(work.Root, cf.Rel, cf.Size, cf.ModTime, cf.SHA)
 				recorded++
 			}
 			if err := savePushManifest(m); err != nil {

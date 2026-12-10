@@ -75,6 +75,8 @@ Flags:
   --exclude <patterns>   Comma-separated glob patterns to skip
                          (e.g. "*.tmp,thumbnails/,*.cache")
   --verbose              Show raw proton-drive CLI output
+  --deep                 Hash all files even if manifest matches
+                         (paranoid full verification)
   --musl                 (update only) Download the musl Linux build
   --version              Print the ProtonShift version and exit
 
@@ -144,7 +146,7 @@ func run(subcommand string, args []string) error {
 	}
 
 	var dirConflict, fileConflict, browserPath, protonExe, profile, configPath, exclude string
-	var verbose bool
+	var verbose, deep bool
 
 	fs.StringVar(&dirConflict, "dir-conflict", "", "Directory conflict strategy")
 	fs.StringVar(&fileConflict, "file-conflict", "", "File conflict strategy")
@@ -154,6 +156,7 @@ func run(subcommand string, args []string) error {
 	fs.StringVar(&configPath, "config", "", "Path to config file")
 	fs.StringVar(&exclude, "exclude", "", "Comma-separated glob patterns to exclude")
 	fs.BoolVar(&verbose, "verbose", false, "Show raw proton-drive output")
+	fs.BoolVar(&deep, "deep", false, "Hash all files even if manifest matches (paranoid)")
 
 	// Separate flags from positional args so flags can appear
 	// anywhere in the command line (before or after paths).
@@ -172,6 +175,7 @@ func run(subcommand string, args []string) error {
 	rt.ConfigPath = configPath
 	rt.Verbose = verbose
 	rt.Exclude = exclude
+	rt.Deep = deep
 
 	// Track explicit flags
 	fs.Visit(func(f *flag.Flag) {

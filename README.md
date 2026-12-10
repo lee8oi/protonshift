@@ -127,6 +127,12 @@ Overwrite existing files on Proton Drive:
     --exclude <patterns>    Comma-separated glob patterns to skip
                             (e.g. "*.tmp,thumbnails/,*.cache")
     --verbose               Show raw proton-drive CLI output
+    --deep                 Hash all files even if manifest matches
+                            (paranoid full verification)
+
+### Incremental re-pushes
+
+Push remembers what it has uploaded in `~/.protonshift/manifest.json` (keyed by source folder, per file: path, size, modification time, SHA-256). On re-push, files whose size and mtime match the manifest are skipped without being opened or sent to Proton Drive at all — large folders re-push in seconds. Only new or modified files are uploaded. Because timestamps can lie (files copied without preserving mtime, tools that rewrite metadata), you can force full verification of every file with `--deep`, which re-hashes everything and compares against the manifest before uploading only true changes. Deleting the manifest resets the baseline (next push is a full scan).
 
 ### Conflict strategies
 

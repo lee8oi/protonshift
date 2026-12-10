@@ -20,6 +20,7 @@ type manifestEntry struct {
 	RelativePath string `json:"rel"`
 	Size         int64  `json:"size"`
 	SHA256       string `json:"sha256"`
+	ModTime      int64  `json:"mtime"` // Unix nanoseconds at push time
 }
 
 // pushManifest maps resolved-source-root -> relative path -> entry.
@@ -45,7 +46,6 @@ func loadPushManifest() (pushManifest, error) {
 	if err != nil {
 		return pushManifest{}, nil
 	}
-
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -140,7 +140,7 @@ func (m pushManifest) unchanged(root, relPath string, size int64) (bool, error) 
 
 // recordSuccess stores the state of one uploaded (or confirmed)
 // file into the manifest under the given root.
-func (m pushManifest) recordSuccess(root, relPath string, size int64, sha string) {
+func (m pushManifest) recordSuccess(root, relPath string, size, mtime int64, sha string) {
 	if m[root] == nil {
 		m[root] = make(map[string]manifestEntry)
 	}
@@ -148,6 +148,7 @@ func (m pushManifest) recordSuccess(root, relPath string, size int64, sha string
 		RelativePath: relPath,
 		Size:         size,
 		SHA256:       sha,
+		ModTime:      mtime,
 	}
 }
 
@@ -168,10 +169,11 @@ type pushWork struct {
 }
 
 type changedFile struct {
-	Abs  string // absolute local path
-	Rel  string // path relative to root (slash-separated)
-	Size int64
-	SHA  string // computed lazily by manifestFilter; always set here
+	Abs     string // absolute local path
+	Rel     string // path relative to root (slash-separated)
+	Size    int64
+	ModTime int64  // Unix nanoseconds
+	SHA     string // computed lazily by manifestFilter; always set here
 }
 
 // scanProgress renders the local scan/hash phase visibly. On an
@@ -180,11 +182,11 @@ type changedFile struct {
 // prints a plain line every progressEvery files instead, so logs
 // don't fill with control characters.
 type scanProgress struct {
-	terminal   bool
-	scanned    int
-	unchanged  int
-	changed    int
-	lastShown  int
+	terminal     bool
+	scanned      int
+	unchanged    int
+	changed      int
+	lastShown    int
 	linesPrinted int
 }
 
@@ -280,11 +282,9 @@ func manifestFilter(cfg *RuntimeConfig, root string, patterns []excludePattern) 
 					}
 					continue
 				}
-				subRel := rel
+				subRel := name
 				if relDir != "" {
 					subRel = relDir + "/" + name
-				} else {
-					subRel = name
 				}
 				if err := walk(abs, subRel); err != nil {
 					fmt.Fprintf(os.Stderr, "  Warning: %v\n", err)
@@ -307,34 +307,46 @@ func manifestFilter(cfg *RuntimeConfig, root string, patterns []excludePattern) 
 
 			work.Total++
 
-			// Manifest check: size first, then hash only on match.
-			entries := m[root]
-			old, known := entries[rel]
-			if known && old.Size == info.Size() {
-				sha, err := hashFile(abs)
-				if err == nil && sha == old.SHA256 {
-					work.Unchanged++
-					progress.file(true)
-					if cfg.Verbose {
-						fmt.Printf("  [unchanged] %s\n", rel)
-					}
-					continue
+			mtime := info.ModTime().UnixNano()
+
+			// Fast path: manifest entry matches size AND mtime ->
+			// consider unchanged without reading file content.
+			// Skipped entirely under --deep (paranoid full hash).
+			old, known := m[root][rel]
+			if known && !cfg.Deep && old.Size == info.Size() && old.ModTime == mtime {
+				work.Unchanged++
+				progress.file(true)
+				if cfg.Verbose {
+					fmt.Printf("  [unchanged] %s\n", rel)
 				}
+				continue
 			}
 
-			// Either not in manifest, size differs, or hash differs:
-			// compute (or reuse) the hash — it will be recorded on success.
+			// Slow path: new file, changed size/mtime, cold start, or
+			// --deep. If a manifest entry exists, a hash match still
+			// means unchanged (protects against lying mtimes only in
+			// the reverse direction: content same, timestamps moved).
 			sha, err := hashFile(abs)
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "  Warning: cannot hash %s: %v\n", abs, err)
 				continue
 			}
+			if known && old.Size == info.Size() && sha == old.SHA256 {
+				work.Unchanged++
+				progress.file(true)
+				if cfg.Verbose {
+					fmt.Printf("  [unchanged] %s\n", rel)
+				}
+				continue
+			}
+
 			progress.file(false)
 			work.Changed = append(work.Changed, changedFile{
-				Abs:  abs,
-				Rel:  rel,
-				Size: info.Size(),
-				SHA:  sha,
+				Abs:     abs,
+				Rel:     rel,
+				Size:    info.Size(),
+				ModTime: mtime,
+				SHA:     sha,
 			})
 		}
 		return nil
@@ -345,22 +357,4 @@ func manifestFilter(cfg *RuntimeConfig, root string, patterns []excludePattern) 
 	}
 	progress.done()
 	return work, nil
-}
-
-// recordPushSuccess persists manifest entries for all changed files
-// that proton-drive reported uploaded (or confirmed identical).
-// Called with the same work set produced by manifestFilter.
-func recordPushSuccess(work *pushWork) error {
-	if len(work.Changed) == 0 {
-		return nil
-	}
-
-	m, err := loadPushManifest()
-	if err != nil {
-		return err
-	}
-	for _, cf := range work.Changed {
-		m.recordSuccess(work.Root, cf.Rel, cf.Size, cf.SHA)
-	}
-	return savePushManifest(m)
 }
