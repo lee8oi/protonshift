@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 )
 
@@ -42,15 +43,26 @@ func pushFile(cfg *RuntimeConfig) error {
 	return runProtonDrive(cfg, args)
 }
 
-// pushDirectory uploads a directory to Proton Drive by processing
-// each subdirectory sequentially, then handling loose files in the
-// root. Within each directory, if the file count exceeds batchSize,
-// files are split into batches and uploaded as separate commands.
-// Files and directories matching exclusion patterns (.psignore or
-// --exclude flag) are skipped.
+// pushDirectory uploads a directory to Proton Drive.
+//
+// With the local manifest (manifest.go), the flow is:
+//  1. Walk the source once, applying exclusions, hashing files, and
+//     partitioning them into changed vs manifest-unchanged.
+//  2. Unchanged files (already pushed before, byte-identical since)
+//     are never handed to proton-drive at all.
+//  3. Remaining files are grouped by directory and uploaded in
+//     batches (batchSize), creating each remote folder first.
+//  4. Files in batches that exit 0 are recorded in the manifest;
+//     failed batches leave their entries unrecorded so the next
+//     push re-inspects (and uploads) them.
 func pushDirectory(cfg *RuntimeConfig) error {
 	baseLocal := cfg.Local
 	baseRemote := cfg.Remote
+
+	root, err := filepath.Abs(baseLocal)
+	if err != nil {
+		return fmt.Errorf("cannot resolve source path: %w", err)
+	}
 
 	fmt.Printf("=== Pushing %s → %s ===\n", baseLocal, baseRemote)
 
@@ -62,68 +74,130 @@ func pushDirectory(cfg *RuntimeConfig) error {
 	flagPatterns := parseExcludeFlag(cfg.Exclude)
 	patterns := mergePatterns(flagPatterns, ignorePatterns)
 
-	if len(patterns) > 0 && cfg.Verbose {
-		fmt.Printf("[DEBUG] Exclude patterns: %d active\n", len(patterns))
+	work, err := manifestFilter(cfg, root, patterns)
+	if err != nil {
+		return err
 	}
 
-	// Create the base remote folder before processing subdirectories.
+	fmt.Printf("Scanned %d files: %d unchanged (skipped), %d to upload\n",
+		work.Total, work.Unchanged, len(work.Changed))
+
+	if len(work.Changed) == 0 {
+		fmt.Println("Nothing to upload — remote is already up to date.")
+		return nil
+	}
+
+	// Create the base remote folder before processing changed files.
 	if err := createRemoteFolder(cfg, baseRemote); err != nil {
 		return fmt.Errorf("failed to create base remote folder %s: %w", baseRemote, err)
 	}
 
-	entries, err := os.ReadDir(baseLocal)
-	if err != nil {
-		return fmt.Errorf("failed to read source directory: %w", err)
+	// Group changed files by their directory so each directory's
+	// files go to that directory's remote counterpart.
+	type dirGroup struct {
+		rel  string // "" for root, else slash-separated relative dir
+		abs  string
+		file int    // index into work.Changed
+		depth int   // number of path segments, for parent-first ordering
+	}
+	groupsMap := map[string][]int{} // rel dir -> changed indexes
+	for i, cf := range work.Changed {
+		relDir := filepath.ToSlash(filepath.Dir(cf.Rel))
+		if relDir == "." {
+			relDir = ""
+		}
+		groupsMap[relDir] = append(groupsMap[relDir], i)
 	}
 
-	subdirs := []string{}
-	looseFiles := []string{}
+	// Order groups parents-before-children by path depth so remote
+	// folders exist before their contents are addressed.
+	rels := make([]string, 0, len(groupsMap))
+	for rel := range groupsMap {
+		rels = append(rels, rel)
+	}
+	sort.Slice(rels, func(a, b int) bool {
+		return strings.Count(rels[a], "/") < strings.Count(rels[b], "/") ||
+			(strings.Count(rels[a], "/") == strings.Count(rels[b], "/") && rels[a] < rels[b])
+	})
 
-	for _, entry := range entries {
-		if entry.IsDir() {
-			if isExcluded(entry.Name(), true, patterns) {
-				if cfg.Verbose {
-					fmt.Printf("  [excluded] %s/\n", entry.Name())
+	uploaded := []int{} // changed indexes confirmed by exit-0 batches
+
+	for _, relDir := range rels {
+		indexes := groupsMap[relDir]
+		remoteDir := baseRemote
+		if relDir != "" {
+			remoteDir = fmt.Sprintf("%s/%s", baseRemote, relDir)
+		}
+
+		fmt.Printf("\nUploading directory: %s (%d files)\n",
+			func() string { if relDir == "" { return "." }; return relDir }(),
+			len(indexes))
+
+		if relDir != "" {
+			// Create the full ancestor chain for this directory. Groups
+			// with files may sit below intermediate directories that
+			// have no changed files of their own; those still need to
+			// exist remotely before contents can be uploaded. Duplicate
+			// create-folder calls for existing levels are ignored by
+			// createRemoteFolder (merge semantics).
+			segs := strings.Split(relDir, "/")
+			for i := 1; i <= len(segs); i++ {
+				ancestorRel := strings.Join(segs[:i], "/")
+				ancestorRemote := fmt.Sprintf("%s/%s", baseRemote, ancestorRel)
+				if err := createRemoteFolder(cfg, ancestorRemote); err != nil {
+					fmt.Fprintf(os.Stderr, "  Warning: could not ensure remote folder %s: %v\n", ancestorRemote, err)
 				}
-				continue
 			}
-			subdirs = append(subdirs, entry.Name())
-		} else {
-			if isExcluded(entry.Name(), false, patterns) {
-				if cfg.Verbose {
-					fmt.Printf("  [excluded] %s\n", entry.Name())
-				}
-				continue
+		}
+
+		// Batch by 250 as before, but from absolute paths.
+		total := len(indexes)
+		for i := 0; i < total; i += batchSize {
+			end := i + batchSize
+			if end > total {
+				end = total
 			}
-			looseFiles = append(looseFiles, entry.Name())
+			batchIdx := indexes[i:end]
+			if total > batchSize {
+				fmt.Printf("  Batch %d/%d (%d files)...\n", i/batchSize+1, (total+batchSize-1)/batchSize, len(batchIdx))
+			}
+
+			args := []string{
+				"filesystem", "upload",
+				"-d", cfg.DirConflict,
+				"-f", cfg.FileConflict,
+			}
+			for _, idx := range batchIdx {
+				args = append(args, work.Changed[idx].Abs)
+			}
+			args = append(args, remoteDir)
+
+			if err := runProtonDrive(cfg, args); err != nil {
+				fmt.Fprintf(os.Stderr, "  Upload failed for batch in %s (%v) — files not recorded\n", relDir, err)
+			} else {
+				uploaded = append(uploaded, batchIdx...)
+			}
 		}
 	}
 
-	// Upload each subdirectory individually
-	for _, name := range subdirs {
-		localPath := filepath.Join(baseLocal, name)
-		remotePath := fmt.Sprintf("%s/%s", baseRemote, name)
-
-		fmt.Printf("\nUploading directory: %s\n", name)
-
-		if err := pushSubdirectory(cfg, localPath, remotePath, name, patterns); err != nil {
-			fmt.Fprintf(os.Stderr, "Errors in: %s (%v)\n", name, err)
-			continue
-		}
-		fmt.Printf("Done: %s\n", name)
-	}
-
-	// Upload loose files in the root
-	if len(looseFiles) > 0 {
-		fmt.Println("\nUploading loose files in root...")
-		if err := uploadFilesInBatches(cfg, baseLocal, looseFiles, baseRemote); err != nil {
-			fmt.Fprintf(os.Stderr, "Errors in loose files (%v)\n", err)
-		} else {
-			fmt.Println("Loose files done.")
+	// Persist manifest entries for confirmed files.
+	recorded := 0
+	if len(uploaded) > 0 {
+		m, err := loadPushManifest()
+		if err == nil {
+			for _, idx := range uploaded {
+				cf := work.Changed[idx]
+				m.recordSuccess(work.Root, cf.Rel, cf.Size, cf.SHA)
+				recorded++
+			}
+			if err := savePushManifest(m); err != nil {
+				fmt.Fprintf(os.Stderr, "Warning: could not save manifest: %v\n", err)
+			}
 		}
 	}
 
-	fmt.Println("\nPush complete.")
+	fmt.Printf("\nPush complete. %d uploaded, %d unchanged skipped, %d failed.\n",
+		recorded, work.Unchanged, len(work.Changed)-recorded)
 	return nil
 }
 
