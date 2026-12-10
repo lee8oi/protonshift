@@ -4,7 +4,7 @@ All notable changes to ProtonShift are documented here. Version numbers
 follow the scheme in the README: every completed task bumps the patch;
 meaningful milestones bump the minor and get a git tag + release.
 
-## v1.1.0 (unreleased)
+## v1.1.0 (2026-12-10)
 
 - Windows platform support verified end-to-end on Windows 11:
   installer (`update` subcommand) with SHA-512 verification, browser auth
