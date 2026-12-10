@@ -6,7 +6,7 @@ A lightweight Go wrapper around the Proton Drive CLI that handles browser-based 
 
 ## Overview
 
-ProtonShift wraps the `proton-drive` CLI binary, intercepting its OAuth authentication URL and opening it in your browser of choice, then managing file uploads and downloads with sequential directory processing and batched file uploads to avoid Windows EMFILE (too many open files) errors.
+ProtonShift wraps the `proton-drive` CLI binary, intercepting its OAuth authentication URL and opening it in your browser of choice, then managing file uploads and downloads with sequential directory processing and batched file uploads to avoid EMFILE (too many open files) errors on platforms with low handle limits.
 
 Built with Go standard library only — no external dependencies.
 
@@ -37,15 +37,13 @@ Built with Go standard library only — no external dependencies.
     cd protonshift
     go build -o protonshift
 
-On Windows:
-
-    go build -o protonshift.exe
+(On Windows, use `go build -o protonshift.exe`.)
 
 ### Make proton-drive available
 
     protonshift update
 
-This downloads the latest Proton Drive CLI from Proton's official release page into `~/.protonshift/bin/proton-drive` (`.exe` on Windows), verifying the published SHA-512 checksum before installing. ProtonShift finds binaries in this order:
+This downloads the latest Proton Drive CLI from Proton's official release page into `~/.protonshift/bin/proton-drive` (named `proton-drive.exe` on Windows), verifying the published SHA-512 checksum before installing. ProtonShift finds binaries in this order:
 
 1. `--binary` flag or `binary` config setting (used as-is)
 2. The managed copy in `~/.protonshift/bin`
@@ -74,15 +72,15 @@ Flags can appear anywhere in the command line — before, after, or interspersed
 
 Upload a directory:
 
-    protonshift push D:/DCIM /my-files
+    protonshift push ~/DCIM /my-files
 
 Upload a single file:
 
-    protonshift push C:/Users/Lee/report.pdf /my-files/docs
+    protonshift push ~/Documents/report.pdf /my-files/docs
 
 Download from Proton Drive:
 
-    protonshift pull /my-files/docs C:/Users/Lee/Downloads
+    protonshift pull /my-files/docs ~/Downloads
 
     Note: If the local destination already exists, the remote folder
     will be downloaded inside it. To merge into an existing folder,
@@ -107,11 +105,11 @@ Use the default profile (no args needed):
 
 Exclude files during upload:
 
-    protonshift push D:/Projects /my-files --exclude "*.tmp,*.log,node_modules/"
+    protonshift push ~/Projects /my-files --exclude "*.tmp,*.log,node_modules/"
 
 Overwrite existing files on Proton Drive:
 
-    protonshift push D:/Projects /my-files --file-conflict replace
+    protonshift push ~/Projects /my-files --file-conflict replace
 
 ### Flags
 
@@ -189,18 +187,18 @@ ProtonShift looks for a JSON config file in the following locations (first match
 
     {
         "defaults": {
-            "binary": "./proton-drive.exe",
+            "binary": "./proton-drive",
             "dir_conflict": "merge",
             "file_conflict": "skip",
-            "browser": "C:/Program Files/Firefox/firefox.exe"
+            "browser": "/usr/bin/firefox"
         },
         "profiles": {
             "dcim": {
-                "local": "D:/DCIM",
+                "local": "~/DCIM",
                 "remote": "/my-files"
             },
             "projects": {
-                "local": "C:/Users/Lee/Projects",
+                "local": "~/Projects",
                 "remote": "/my-files/projects-backup",
                 "file_conflict": "replace",
                 "exclude": "*.tmp,*.log,node_modules/"
@@ -241,7 +239,7 @@ ProtonShift supports two methods for excluding files and directories during push
 
 Pass comma-separated glob patterns on the command line:
 
-    protonshift push D:/Projects /my-files --exclude "*.tmp,*.log,node_modules/"
+    protonshift push ~/Projects /my-files --exclude "*.tmp,*.log,node_modules/"
 
 ### Method 2: `.psignore` file
 
@@ -261,7 +259,7 @@ Set the `exclude` field in a saved profile:
     {
         "profiles": {
             "projects": {
-                "local": "C:/Users/Lee/Projects",
+                "local": "~/Projects",
                 "remote": "/my-files/projects-backup",
                 "exclude": "*.tmp,*.log,node_modules/"
             }
@@ -300,7 +298,7 @@ Use `--verbose` to see excluded items in the output:
 
 ## How EMFILE protection works
 
-On Windows, uploading directories with many files can exhaust available file handles (EMFILE error). This typically occurs when a single `proton-drive` process attempts to open hundreds or thousands of files simultaneously. ProtonShift prevents this with a two-layer approach:
+On some platforms, uploading directories with many files can exhaust available file handles (EMFILE error). This typically occurs when a single `proton-drive` process attempts to open hundreds or thousands of files simultaneously. Historically most common on Windows, but possible anywhere with low per-process handle limits. ProtonShift prevents this with a two-layer approach:
 
 ### Layer 1: Sequential directory processing
 
@@ -323,7 +321,7 @@ Within each directory, if the file count exceeds the batch size (default: 250), 
 Example output for a 2,382-file directory:
 
     Uploading directory: Camera
-      Found 2382 files in D:/DCIM/Camera
+      Found 2382 files in ~/DCIM/Camera
       2382 files — splitting into 10 batches of 250
       Batch 1/10 (250 files)...
       Batch 2/10 (250 files)...
@@ -339,7 +337,7 @@ The batch size is defined as a constant in `upload.go`:
 
 If EMFILE errors persist on your system, decrease this value. Typical safe ranges:
 
-- 250 — works for most Windows systems
+- 250 — works for most systems
 - 100 — conservative, suitable for systems with lower handle limits
 - 50 — very conservative, use if 100 still triggers EMFILE
 
