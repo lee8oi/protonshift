@@ -174,6 +174,75 @@ type changedFile struct {
 	SHA  string // computed lazily by manifestFilter; always set here
 }
 
+// scanProgress renders the local scan/hash phase visibly. On an
+// interactive terminal it rewrites one line in place with the
+// running counts; when stdout is redirected (scripts, logs) it
+// prints a plain line every progressEvery files instead, so logs
+// don't fill with control characters.
+type scanProgress struct {
+	terminal   bool
+	scanned    int
+	unchanged  int
+	changed    int
+	lastShown  int
+	linesPrinted int
+}
+
+const progressEvery = 500 // files between non-terminal progress lines
+
+func newScanProgress() *scanProgress {
+	return &scanProgress{terminal: stdoutIsTerminal()}
+}
+
+// begin prints the initial status line.
+func (p *scanProgress) begin() {
+	fmt.Print("Scanning local files")
+	if !p.terminal {
+		fmt.Println("...")
+		return
+	}
+	fmt.Println("...")
+}
+
+func (p *scanProgress) file(seen bool) { // seen = counted as unchanged
+	p.scanned++
+	if seen {
+		p.unchanged++
+	} else {
+		p.changed++
+	}
+	p.maybeUpdate()
+}
+
+func (p *scanProgress) maybeUpdate() {
+	const minDelta = 100
+	if p.scanned-p.lastShown < minDelta {
+		return
+	}
+	p.lastShown = p.scanned
+	if p.terminal {
+		fmt.Printf("\r  %d scanned: %d unchanged, %d new/changed...",
+			p.scanned, p.unchanged, p.changed)
+	} else if p.scanned%progressEvery == 0 {
+		fmt.Printf("  %d scanned: %d unchanged, %d new/changed\n",
+			p.scanned, p.unchanged, p.changed)
+		p.linesPrinted++
+	}
+}
+
+// done erases the inline progress line (terminal) or prints a final
+// non-terminal status (redirected), leaving the summary line the
+// caller prints next on a clean slate.
+func (p *scanProgress) done() {
+	if p.terminal {
+		fmt.Printf("\r\033[K") // clear the progress line
+		return
+	}
+	if p.linesPrinted > 0 {
+		fmt.Printf("  scan complete: %d files\n", p.scanned)
+	}
+}
+
 // manifestFilter scans the source tree applying exclusions and the
 // manifest. Files that hash-match their manifest entry are counted
 // unchanged; everything else is returned as Changed with its hash
@@ -183,6 +252,9 @@ func manifestFilter(cfg *RuntimeConfig, root string, patterns []excludePattern) 
 	if err != nil {
 		return nil, err
 	}
+
+	progress := newScanProgress()
+	progress.begin()
 
 	work := &pushWork{Root: root}
 
@@ -242,6 +314,7 @@ func manifestFilter(cfg *RuntimeConfig, root string, patterns []excludePattern) 
 				sha, err := hashFile(abs)
 				if err == nil && sha == old.SHA256 {
 					work.Unchanged++
+					progress.file(true)
 					if cfg.Verbose {
 						fmt.Printf("  [unchanged] %s\n", rel)
 					}
@@ -256,6 +329,7 @@ func manifestFilter(cfg *RuntimeConfig, root string, patterns []excludePattern) 
 				fmt.Fprintf(os.Stderr, "  Warning: cannot hash %s: %v\n", abs, err)
 				continue
 			}
+			progress.file(false)
 			work.Changed = append(work.Changed, changedFile{
 				Abs:  abs,
 				Rel:  rel,
@@ -269,6 +343,7 @@ func manifestFilter(cfg *RuntimeConfig, root string, patterns []excludePattern) 
 	if err := walk(root, ""); err != nil {
 		return nil, err
 	}
+	progress.done()
 	return work, nil
 }
 
