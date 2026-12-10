@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"regexp"
 	"runtime"
+	"sync"
 )
 
 // urlPattern matches http and https URLs in arbitrary text.
@@ -82,10 +83,12 @@ func login(cfg *RuntimeConfig) error {
 	}
 
 	urlOpened := false
+	var wg sync.WaitGroup
 
 	// scanOutput reads lines from a reader, optionally prints them
 	// (when verbose), and looks for a URL to open in the browser.
 	scanOutput := func(reader io.Reader) {
+		defer wg.Done()
 		scanner := bufio.NewScanner(reader)
 		for scanner.Scan() {
 			line := scanner.Text()
@@ -112,11 +115,15 @@ func login(cfg *RuntimeConfig) error {
 		}
 	}
 
-	// Read stdout and stderr concurrently
+	// Read stdout and stderr concurrently. All pipe reading must
+	// complete before cmd.Wait() — the pipes are closed once the
+	// process exits, and Wait must not race unread output.
+	wg.Add(2)
 	go scanOutput(stdoutPipe)
 	go scanOutput(stderrPipe)
 
 	// Wait for the auth command to finish
+	wg.Wait()
 	if err := cmd.Wait(); err != nil {
 		return fmt.Errorf("auth command failed: %w", err)
 	}

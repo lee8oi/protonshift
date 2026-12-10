@@ -307,9 +307,9 @@ func doPull(cfg *RuntimeConfig) error {
 
 	args := []string{
 		"filesystem", "download",
-		src, dest,
 		"-d", cfg.DirConflict,
 		"-f", cfg.FileConflict,
+		src, dest,
 	}
 
 	if err := runProtonDrive(cfg, args); err != nil {

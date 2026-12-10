@@ -71,7 +71,8 @@ func parsePattern(s string) excludePattern {
 	return excludePattern{pattern: s}
 }
 
-// mergePatterns combines two pattern slices into one.
+// mergePatterns combines two pattern slices into one, copying both
+// into a fresh slice so neither input's backing array is mutated.
 func mergePatterns(a, b []excludePattern) []excludePattern {
 	if len(a) == 0 {
 		return b
@@ -79,7 +80,9 @@ func mergePatterns(a, b []excludePattern) []excludePattern {
 	if len(b) == 0 {
 		return a
 	}
-	return append(a, b...)
+	out := make([]excludePattern, 0, len(a)+len(b))
+	out = append(out, a...)
+	return append(out, b...)
 }
 
 // isExcluded checks whether a given name matches any of the
