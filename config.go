@@ -50,6 +50,7 @@ type RuntimeConfig struct {
 	ConfigPath   string
 	ProfileName  string
 	Exclude      string
+	Deep         bool // --deep: hash every file even when manifest mtime/size match
 	// Explicit tracks which fields were set via command-line flags.
 	// These take priority over config file values.
 	Explicit explicitFlags
@@ -255,6 +256,9 @@ func resolveConfig(rt *RuntimeConfig) (*RuntimeConfig, error) {
 	if rt.Explicit.Exclude {
 		result.Exclude = rt.Exclude
 	}
+	// Deep is not a config-file concept (paranoia is per-invocation);
+	// always carry the flag value through.
+	result.Deep = rt.Deep
 
 	return result, nil
 }

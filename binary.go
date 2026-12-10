@@ -145,8 +145,8 @@ func ensureBinary(cfg *RuntimeConfig) error {
 	// Bare name missing everywhere: offer the managed download.
 	if !stdinIsTerminal() {
 		return fmt.Errorf(
-			"proton-drive not found (not on PATH or in ~/.protonshift/bin)\n"+
-				"Run 'protonshift update' to install the Proton Drive CLI, or\n"+
+			"proton-drive not found (not on PATH or in ~/.protonshift/bin)\n" +
+				"Run 'protonshift update' to install the Proton Drive CLI, or\n" +
 				"download it manually from https://proton.me/drive/download",
 		)
 	}

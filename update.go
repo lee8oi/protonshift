@@ -25,10 +25,10 @@ var httpClient = &http.Client{Timeout: 10 * time.Minute}
 
 // cliRelease describes one downloadable build from the CLI index page.
 type cliRelease struct {
-	Version   string // e.g. "0.9.0"
-	URL       string // direct download URL
-	SHA512    string // hex-encoded checksum from the index page
-	Platform  string // e.g. "linux/x64"
+	Version  string // e.g. "0.9.0"
+	URL      string // direct download URL
+	SHA512   string // hex-encoded checksum from the index page
+	Platform string // e.g. "linux/x64"
 }
 
 // parseCLIIndex extracts the version and all platform rows from the
