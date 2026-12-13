@@ -160,7 +160,12 @@ func downloadToFile(rel cliRelease, destDir string) (string, error) {
 		return "", fmt.Errorf("cannot create temp file: %w", err)
 	}
 	tmpName := tmp.Name()
-	// Cleanup is the caller's responsibility (renaming moves the file).
+	ok := false
+	defer func() {
+		if !ok {
+			os.Remove(tmpName)
+		}
+	}()
 
 	resp, err := httpClient.Get(rel.URL)
 	if err != nil {
@@ -193,6 +198,7 @@ func downloadToFile(rel cliRelease, destDir string) (string, error) {
 		return "", fmt.Errorf("cannot make binary executable: %w", err)
 	}
 
+	ok = true
 	return tmpName, nil
 }
 

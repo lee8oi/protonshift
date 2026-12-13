@@ -21,16 +21,83 @@ const batchSize = 250
 func doPush(cfg *RuntimeConfig) error {
 	info, err := os.Stat(cfg.Local)
 	if err != nil {
+		// A broken symlink stats as nonexistent; the walk path warns
+		// and skips such files, so do the same here instead of a
+		// hard error on a single-file push.
+		if li, lerr := os.Lstat(cfg.Local); lerr == nil && li.Mode()&os.ModeSymlink != 0 {
+			fmt.Fprintf(os.Stderr, "Warning: cannot hash %s: broken symlink — skipping\n", cfg.Local)
+			return nil
+		}
 		return fmt.Errorf("cannot access source: %w", err)
 	}
 
 	if info.IsDir() {
 		return pushDirectory(cfg)
 	}
-	return pushFile(cfg)
+	return pushFile(cfg, info)
 }
 
-func pushFile(cfg *RuntimeConfig) error {
+// singleFileAction classifies what a single-file push must do after
+// consulting the manifest.
+type singleFileAction int
+
+const (
+	singleHashNeeded singleFileAction = iota // hash, then re-compare
+	singleSkipFast                           // size+mtime match, no hash
+)
+
+// consultManifestForFile applies the same skip logic the directory
+// walk uses (manifestFilter) to one file: a size+mtime match skips
+// without hashing unless --deep is set, in which case the caller
+// must hash and compare content. The slow-path hash comparison
+// itself lives in pushFile (it needs the freshly computed digest).
+func consultManifestForFile(m pushManifest, root, rel string, size, mtime int64, deep bool) (action singleFileAction, old manifestEntry, known bool) {
+	old, known = m[root][rel]
+	if known && !deep && old.Size == size && old.ModTime == mtime {
+		return singleSkipFast, old, known
+	}
+	return singleHashNeeded, old, known
+}
+
+func pushFile(cfg *RuntimeConfig, info os.FileInfo) error {
+	// Key derivation matches the walk path: root is the resolved
+	// parent directory, rel is the base name — so a file pushed alone
+	// and the same file pushed as part of its parent directory share
+	// one manifest entry.
+	abs, err := filepath.Abs(cfg.Local)
+	if err != nil {
+		return fmt.Errorf("cannot resolve source path: %w", err)
+	}
+	root := filepath.Dir(abs)
+	rel := filepath.Base(abs)
+	mtime := info.ModTime().UnixNano()
+
+	m, err := loadPushManifest()
+	if err != nil {
+		return err
+	}
+
+	action, old, known := consultManifestForFile(m, root, rel, info.Size(), mtime, cfg.Deep)
+	if action == singleSkipFast {
+		fmt.Printf("%s: unchanged skipped (matches manifest)\n", cfg.Local)
+		return nil
+	}
+
+	// Slow path: new file, changed size/mtime, cold start, or --deep.
+	// A hash match still means unchanged (lying mtimes only cost a
+	// hash, never a miss), mirroring the walk path.
+	sha, err := hashFile(abs)
+	if err != nil {
+		// Unhashable input (e.g. a broken symlink): warn and skip,
+		// exactly like the walk path — never crash, never record.
+		fmt.Fprintf(os.Stderr, "Warning: cannot hash %s: %v — skipping\n", cfg.Local, err)
+		return nil
+	}
+	if known && old.Size == info.Size() && sha == old.SHA256 {
+		fmt.Printf("%s: unchanged skipped (hash matches manifest)\n", cfg.Local)
+		return nil
+	}
+
 	fmt.Printf("Uploading: %s → %s\n", cfg.Local, cfg.Remote)
 
 	args := []string{
@@ -40,7 +107,19 @@ func pushFile(cfg *RuntimeConfig) error {
 		cfg.Local, cfg.Remote,
 	}
 
-	return runProtonDrive(cfg, args)
+	if err := runProtonDrive(cfg, args); err != nil {
+		// Failed uploads record nothing — the file is retried on the
+		// next push, matching the directory-push rule.
+		return err
+	}
+
+	m.recordSuccess(root, rel, info.Size(), mtime, sha)
+	if err := savePushManifest(m); err != nil {
+		fmt.Fprintf(os.Stderr, "Warning: could not save manifest: %v\n", err)
+	} else {
+		fmt.Printf("Manifest updated: 1 entry (%s)\n", rel)
+	}
+	return nil
 }
 
 // pushDirectory uploads a directory to Proton Drive.
@@ -121,6 +200,7 @@ func pushDirectory(cfg *RuntimeConfig) error {
 	})
 
 	uploaded := []int{} // changed indexes confirmed by exit-0 batches
+	failedBatches := 0
 
 	for _, relDir := range rels {
 		indexes := groupsMap[relDir]
@@ -179,6 +259,7 @@ func pushDirectory(cfg *RuntimeConfig) error {
 
 			if err := runProtonDrive(cfg, args); err != nil {
 				fmt.Fprintf(os.Stderr, "  Upload failed for batch in %s (%v) — files not recorded\n", relDir, err)
+				failedBatches++
 			} else {
 				uploaded = append(uploaded, batchIdx...)
 			}
@@ -209,71 +290,9 @@ func pushDirectory(cfg *RuntimeConfig) error {
 
 	fmt.Printf("\nPush complete. %d uploaded, %d unchanged skipped, %d failed.\n",
 		recorded, work.Unchanged, len(work.Changed)-recorded)
-	return nil
-}
-
-// pushSubdirectory uploads the contents of a single subdirectory.
-// It reads the directory, enumerates files (recursing into nested
-// subdirs), and uploads them in batches. Nested subdirectories are
-// handled as their own remote destinations with merge strategy.
-// Exclusion patterns are applied at every level of recursion.
-func pushSubdirectory(cfg *RuntimeConfig, localPath, remotePath, name string, patterns []excludePattern) error {
-	entries, err := os.ReadDir(localPath)
-	if err != nil {
-		return fmt.Errorf("failed to read directory %s: %w", localPath, err)
+	if failedBatches > 0 {
+		return fmt.Errorf("push finished with %d failed batch(es); failed files were not recorded and will be retried on the next push", failedBatches)
 	}
-
-	files := []string{}
-	nestedDirs := []string{}
-
-	for _, entry := range entries {
-		if entry.IsDir() {
-			if isExcluded(entry.Name(), true, patterns) {
-				if cfg.Verbose {
-					fmt.Printf("  [excluded] %s/%s/\n", name, entry.Name())
-				}
-				continue
-			}
-			nestedDirs = append(nestedDirs, entry.Name())
-		} else {
-			if isExcluded(entry.Name(), false, patterns) {
-				if cfg.Verbose {
-					fmt.Printf("  [excluded] %s/%s\n", name, entry.Name())
-				}
-				continue
-			}
-			files = append(files, entry.Name())
-		}
-	}
-
-	// Create the remote folder before uploading files to it.
-	// When passing individual file paths (instead of a glob),
-	// proton-drive does not auto-create the parent folder.
-	if len(files) > 0 || len(nestedDirs) > 0 {
-		if err := createRemoteFolder(cfg, remotePath); err != nil {
-			return fmt.Errorf("failed to create remote folder %s: %w", remotePath, err)
-		}
-	}
-
-	// Upload files in this directory in batches
-	if len(files) > 0 {
-		if err := uploadFilesInBatches(cfg, localPath, files, remotePath); err != nil {
-			return err
-		}
-	}
-
-	// Handle nested subdirectories recursively
-	for _, nested := range nestedDirs {
-		nestedLocal := filepath.Join(localPath, nested)
-		nestedRemote := fmt.Sprintf("%s/%s", remotePath, nested)
-
-		fmt.Printf("  Sub-directory: %s/%s\n", name, nested)
-
-		if err := pushSubdirectory(cfg, nestedLocal, nestedRemote, fmt.Sprintf("%s/%s", name, nested), patterns); err != nil {
-			fmt.Fprintf(os.Stderr, "  Errors in: %s/%s (%v)\n", name, nested, err)
-		}
-	}
-
 	return nil
 }
 

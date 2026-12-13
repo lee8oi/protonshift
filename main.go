@@ -47,6 +47,33 @@ func separateArgs(args []string) (flags []string, positionals []string) {
 	return flags, positionals
 }
 
+// maxPositionals returns the maximum number of positional arguments
+// a subcommand accepts.
+func maxPositionals(subcommand string) int {
+	if subcommand == "list" {
+		return 1
+	}
+	return 2 // push, pull
+}
+
+// validatePositionals rejects extra positional arguments (previously
+// silently ignored) and warns when a push passes the same source path
+// twice, which likely means the user intended multiple sources and
+// only the first will be processed.
+func validatePositionals(subcommand string, positional []string) error {
+	if max := maxPositionals(subcommand); len(positional) > max {
+		return fmt.Errorf(
+			"%s takes at most %d positional argument(s) (%s), got %d: %q",
+			subcommand, max,
+			map[bool]string{true: "<remote>", false: "<local> <remote>"}[subcommand == "list"],
+			len(positional), strings.Join(positional, " "))
+	}
+	if subcommand == "push" && len(positional) > 1 && positional[0] == positional[1] {
+		fmt.Fprintf(os.Stderr, "Warning: duplicate source '%s' — only the first occurrence is processed; if you meant multiple sources, run one push per source\n", positional[0])
+	}
+	return nil
+}
+
 // usage prints the help text for protonshift.
 func usage() {
 	fmt.Fprintln(os.Stderr, `protonshift — a wrapper for the Proton Drive CLI
@@ -103,12 +130,11 @@ func main() {
 		os.Exit(1)
 	}
 
-	// Standalone --version flag, valid before any subcommand
-	for _, a := range args {
-		if a == "--version" {
-			fmt.Printf("protonshift %s\n", version)
-			return
-		}
+	// Standalone --version: valid only as the sole argument; embedded
+	// occurrences fall through to normal subcommand parsing.
+	if len(args) == 1 && args[0] == "--version" {
+		fmt.Printf("protonshift %s\n", version)
+		return
 	}
 
 	subcommand := args[0]
@@ -166,6 +192,12 @@ func run(subcommand string, args []string) error {
 	// Separate flags from positional args so flags can appear
 	// anywhere in the command line (before or after paths).
 	flagArgs, positional := separateArgs(args)
+
+	// Reject extra positionals before any other work; does not affect
+	// where flags may appear (separateArgs has already run).
+	if err := validatePositionals(subcommand, positional); err != nil {
+		return err
+	}
 
 	if err := fs.Parse(flagArgs); err != nil {
 		return err

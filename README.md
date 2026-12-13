@@ -13,7 +13,7 @@ Built with Go standard library only — no external dependencies.
 ## Features
 
 - Browser-based auth interception — captures the auth URL from `proton-drive auth login` and opens it in a specified or system-default browser
-- Session reuse — skips auth if a valid session is already stored in the OS credential manager
+- Session reuse — skips auth if a valid session is already stored in the OS credential manager. Failed session checks print the underlying reason (exit status and proton-drive output); login-required messages are detected even when the CLI exits 0
 - Bidirectional transfers — push (upload) and pull (download) via simple subcommands
 - EMFILE-safe processing — directories are processed one subdirectory at a time, each as a fresh process, preserving clean file handle state
 - Intra-directory batching — large directories are automatically split into batches of 250 files per process, preventing file handle exhaustion within a single directory
@@ -49,6 +49,8 @@ This downloads the latest Proton Drive CLI from Proton's official release page i
 2. The managed copy in `~/.protonshift/bin`
 3. Your PATH
 
+If resolution reaches step 3, ProtonShift prints a warning — a PATH copy may be stale or untrusted compared to the managed one. Run `protonshift update` to (re)install the managed copy.
+
 If `proton-drive` is missing when you run `push`/`pull`/`list`, ProtonShift offers to download it for you (answer the prompt, or run `protonshift update` separately).
 
 Other options:
@@ -73,6 +75,14 @@ Flags can appear anywhere in the command line — before, after, or interspersed
 Upload a directory:
 
     protonshift push ~/DCIM /my-files
+
+**Important: the folder name is not preserved.** `push ~/code /my-files/`
+uploads the *contents* of `~/code` to the remote root — `/my-files`
+will contain code's children directly, and no `code` folder is created
+remotely. To keep the folder itself, append its name to the remote
+path:
+
+    protonshift push ~/code /my-files/code
 
 Upload a single file:
 
@@ -318,10 +328,11 @@ Within each directory, if the file count exceeds the batch size (default: 250), 
 4. Each batch runs as a fresh process, releasing all file handles before the next batch starts
 5. Failed batches are logged; processing continues to the next batch
 
-**Note on exit codes:** if some batches fail, `protonshift push` still exits 0.
-The end-of-run summary prints the failed count, and failed batches are not
-recorded in the manifest, so they are retried on the next push — but if you
-are scripting against the exit code alone, check the summary counts instead.
+**Note on exit codes:** if some batches fail, `protonshift push` exits
+nonzero. The end-of-run summary prints the failed count, and failed
+batches are not recorded in the manifest, so they are retried on the
+next push. Partially successful pushes still record everything that
+succeeded.
 
 Example output for a 2,382-file directory:
 

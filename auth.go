@@ -3,13 +3,16 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"regexp"
 	"runtime"
+	"strings"
 	"sync"
+	"sync/atomic"
 )
 
 // urlPattern matches http and https URLs in arbitrary text.
@@ -34,13 +37,17 @@ func ensureAuth(cfg *RuntimeConfig) error {
 	// First, attempt a lightweight command to check if we're
 	// already authenticated. If `proton-drive filesystem list`
 	// succeeds on the root, we have a valid session.
-	if checkSession(cfg) {
+	ok, reason := checkSession(cfg)
+	if ok {
 		if cfg.Verbose {
 			fmt.Println("Session active.")
 		}
 		return nil
 	}
 
+	if reason != "" {
+		fmt.Fprintf(os.Stderr, "Session check: %s\n", reason)
+	}
 	if cfg.Verbose {
 		fmt.Println("No active session. Starting auth flow...")
 	}
@@ -48,16 +55,49 @@ func ensureAuth(cfg *RuntimeConfig) error {
 	return login(cfg)
 }
 
+// loginRequired reports whether captured session-check output
+// indicates the user is not authenticated. Normally a failed check
+// is signaled by a nonzero exit code, but some proton-drive builds
+// (observed on windows/x64 0.9.0) print a login-required message and
+// still exit 0 — so the output must be inspected as well.
+func loginRequired(output string) bool {
+	loginRe := regexp.MustCompile(
+		`(?i)you need to login|please log ?in|not logged in|unauthori[sz]ed`)
+	return loginRe.MatchString(output)
+}
+
 // checkSession runs a quick `proton-drive filesystem list /my-files`
-// command to see if the current session is valid. Returns true if
-// the command succeeds (exit code 0), false otherwise.
-func checkSession(cfg *RuntimeConfig) bool {
+// command to see if the current session is valid. It returns whether
+// the session is usable and, when it is not, a human-readable reason
+// assembled from the command's exit status and captured output
+// (previously discarded, which hid failure causes entirely).
+func checkSession(cfg *RuntimeConfig) (ok bool, reason string) {
 	cmd := exec.Command(cfg.ProtonExe, "filesystem", "list", "/my-files")
-	// Suppress output during session check
-	cmd.Stdout = io.Discard
-	cmd.Stderr = io.Discard
+	var buf bytes.Buffer
+	cmd.Stdout = &buf
+	cmd.Stderr = &buf
 	err := cmd.Run()
-	return err == nil
+	output := strings.TrimSpace(buf.String())
+	firstLine := output
+	if i := strings.IndexAny(output, "\n\r"); i >= 0 {
+		firstLine = strings.TrimSpace(output[:i])
+	}
+
+	if err == nil && !loginRequired(output) {
+		return true, ""
+	}
+
+	if loginRequired(output) {
+		// Includes the exit-0-with-login-message quirk.
+		return false, "not logged in: " + firstLine
+	}
+	if err != nil {
+		if firstLine != "" {
+			return false, fmt.Sprintf("%v: %s", err, firstLine)
+		}
+		return false, err.Error()
+	}
+	return false, "session check produced no output"
 }
 
 // login runs `proton-drive auth login` and intercepts the auth URL
@@ -82,7 +122,7 @@ func login(cfg *RuntimeConfig) error {
 		return fmt.Errorf("failed to start auth command: %w", err)
 	}
 
-	urlOpened := false
+	var urlOpened atomic.Bool
 	var wg sync.WaitGroup
 
 	// scanOutput reads lines from a reader, optionally prints them
@@ -95,15 +135,17 @@ func login(cfg *RuntimeConfig) error {
 			if cfg.Verbose {
 				fmt.Println(line)
 			}
-			if !urlOpened {
-				if url := urlPattern.FindString(line); url != "" {
+			if url := urlPattern.FindString(line); url != "" {
+				// CompareAndSwap makes the URL open at most once
+				// regardless of which pipe (stdout/stderr) or
+				// goroutine sees it first — no data race.
+				if urlOpened.CompareAndSwap(false, true) {
 					if err := openBrowser(cfg.BrowserPath, url); err != nil {
 						fmt.Fprintf(os.Stderr, "Warning: could not open browser: %v\n", err)
 						fmt.Printf("Please open this URL manually: %s\n", url)
 					} else {
 						fmt.Println("Opened authentication URL in browser.")
 					}
-					urlOpened = true
 				}
 			}
 		}
@@ -128,7 +170,7 @@ func login(cfg *RuntimeConfig) error {
 		return fmt.Errorf("auth command failed: %w", err)
 	}
 
-	if !urlOpened {
+	if !urlOpened.Load() {
 		fmt.Println("Auth completed. (No URL detected — you may have already been authenticated.)")
 	}
 

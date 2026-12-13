@@ -82,6 +82,11 @@ func isPathLike(exe string) bool {
 //
 // On Windows the ".exe" suffix is appended when the bare name is
 // not found, matching how the CLI is distributed.
+//
+// When resolution falls through to PATH, a stderr notice points at
+// the managed copy — an unmanaged binary there may be stale or
+// untrusted (it would be served silently if the managed copy went
+// missing).
 func resolveProtonExe(exe string) (path string, found bool) {
 	if isPathLike(exe) {
 		if _, err := os.Stat(exe); err == nil {
@@ -91,7 +96,8 @@ func resolveProtonExe(exe string) (path string, found bool) {
 	}
 
 	dir, err := managedBinDir()
-	if err == nil {
+	managedOK := err == nil
+	if managedOK {
 		candidate := filepath.Join(dir, exe)
 		if _, err := os.Stat(candidate); err == nil {
 			return candidate, true
@@ -105,15 +111,28 @@ func resolveProtonExe(exe string) (path string, found bool) {
 	}
 
 	if p, err := lookPath(exe); err == nil {
+		warnUnmanagedBinary(p, dir)
 		return p, true
 	}
 	if runtime.GOOS == "windows" && !strings.HasSuffix(exe, ".exe") {
 		if p, err := lookPath(exe + ".exe"); err == nil {
+			warnUnmanagedBinary(p, dir)
 			return p, true
 		}
 	}
 
 	return exe, false
+}
+
+// warnUnmanagedBinary prints a one-line stderr notice that a PATH
+// copy of proton-drive is being used instead of the managed one.
+// Resolution behavior is unchanged — this is informational only.
+func warnUnmanagedBinary(resolved, managedDir string) {
+	if managedDir == "" {
+		fmt.Fprintf(os.Stderr, "Warning: using an unmanaged PATH copy of proton-drive: %s\nConsider 'protonshift update' to install the managed copy.\n", resolved)
+		return
+	}
+	fmt.Fprintf(os.Stderr, "Warning: using an unmanaged PATH copy of proton-drive: %s\nThe managed copy would live at %s — run 'protonshift update' to install it.\n", resolved, filepath.Join(managedDir, driveExeName()))
 }
 
 // ensureBinary verifies that the configured proton-drive executable
