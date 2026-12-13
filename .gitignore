@@ -5,3 +5,10 @@ proton-drive.exe
 proton-drive
 install.ps1
 session-handoff.md
+local-backup/
+
+# Session system: private working notes, local-only (purged from public
+# history Dec 13; never re-publish)
+sessions/
+AGENTS.md
+session-handoff.pre-protocol.md
